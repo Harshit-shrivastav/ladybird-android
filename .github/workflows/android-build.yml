@@ -102,6 +102,22 @@ jobs:
           yes | "${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "build-tools;34.0.0" "platforms;android-35"
           yes | "${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" "ndk;29.0.13599879" || true
 
+      - name: Patch libpsl overlay port for Android cross build
+        shell: bash
+        working-directory: ${{ github.workspace }}/Meta/CMake/vcpkg/overlay-ports/libpsl
+        run: |
+          printf '%s\n' '--- a/meson.build' '+++ b/meson.build' '@@ -4,5 +4,4 @@' ' ' " cc = meson.get_compiler('c')" "-build_cc = meson.get_compiler('c', native : true)" ' ' " enable_runtime = get_option('runtime')" '@@ -175,8 +174,6 @@' '     return 0;' ' }' " '''" '-copyright_cmd = build_cc.run(copyright_prog)' '-copyright_date = copyright_cmd.stdout().strip()' "-_cdata.set('COPYRIGHT_MONTH', copyright_date.split()[0])" "-_cdata.set('COPYRIGHT_YEAR', copyright_date.split()[1])" "+_cdata.set('COPYRIGHT_MONTH', 'November')" "+_cdata.set('COPYRIGHT_YEAR', '2026')" ' ' > fix-cross-copyright.patch
+          cat fix-cross-copyright.patch
+          python3 - <<'PYEOF'
+          import pathlib
+          pf = pathlib.Path('portfile.cmake')
+          text = pf.read_text()
+          assert 'HEAD_REF master' in text
+          text = text.replace('    HEAD_REF master\n', '    HEAD_REF master\n    PATCHES "fix-cross-copyright.patch"\n')
+          pf.write_text(text)
+          print(pf.read_text()[:400])
+          PYEOF
+
       - name: Build arm64 release APK
         working-directory: ${{ github.workspace }}/UI/Android
         run: |
