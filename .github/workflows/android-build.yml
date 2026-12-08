@@ -135,6 +135,13 @@ jobs:
           print('inserted harfbuzz android entry at index', idx + 1)
           PYEOF
 
+      - name: Fix stale Android service API usage
+        shell: bash
+        working-directory: ${{ github.workspace }}/UI/Android/src/main/cpp
+        run: |
+          sed -i '' -E 's/auto (client|webcontent_client) = TRY\((.*)::try_create\((.*)\)\);/auto \1 = IPC::new_client_connection<\2>(\3);/' ImageDecoderService.cpp RequestServerService.cpp WebContentService.cpp
+          grep -n 'new_client_connection\|try_create' ImageDecoderService.cpp RequestServerService.cpp WebContentService.cpp
+
       - name: Build arm64 release APK
         working-directory: ${{ github.workspace }}/UI/Android
         run: |
