@@ -1,0 +1,87 @@
+name: Build Ladybird Android APK
+
+# Builds the Ladybird browser (LibWeb engine) Android UI from the last upstream
+# commit that still contained the Android port (parent of 48d36b1709,
+# "Everywhere: Remove the Android port for now"), using the upstream
+# nightly-android.yml recipe, trimmed to arm64 release APK + signing.
+
+on:
+  workflow_dispatch:
+
+env:
+  LADYBIRD_SOURCE_DIR: ${{ github.workspace }}
+  CCACHE_DIR: ${{ github.workspace }}/.ccache
+
+jobs:
+  build:
+    runs-on: macos-14
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: LadybirdBrowser/ladybird
+          ref: 58932c0cbf0c24dcbe604378222359ef88019551
+          fetch-depth: 1
+
+      - name: Set Up Environment
+        id: setup
+        uses: ./.github/actions/setup
+        with:
+          os: 'Android'
+          arch: 'Lagom'
+          build_preset: 'Release'
+
+      - name: Set Up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: 17
+
+      - name: Set Up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Cache ccache and vcpkg artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ github.workspace }}/.ccache
+            ${{ github.workspace }}/Build/caches
+          key: ladybird-android-${{ github.run_id }}
+          restore-keys: |
+            ladybird-android-
+
+      - name: Install Android SDK components and accept licenses
+        run: |
+          yes | "${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" --licenses || true
+          yes | "${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "build-tools;34.0.0" "platforms;android-35"
+          yes | "${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" "ndk;29.0.13599879" || true
+
+      - name: Build arm64 release APK
+        working-directory: ${{ github.workspace }}/UI/Android
+        run: |
+          sed -i '' 's/abiFilters += listOf("x86_64", "arm64-v8a")/abiFilters += listOf("arm64-v8a")/' build.gradle.kts
+          ./gradlew assembleRelease --no-daemon --stacktrace
+        env:
+          GRADLE_OPTS: '-Xmx3072m'
+          LADYBIRD_CACHE_DIR: ${{ github.workspace }}/Build/caches
+
+      - name: Sign APK
+        working-directory: ${{ github.workspace }}/UI/Android
+        run: |
+          APK=$(find . -name 'app-release-unsigned.apk' | head -1)
+          echo "Unsigned APK: $APK"
+          keytool -genkeypair -v -keystore ladybird-debug.keystore -alias androiddebugkey \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass android -keypass android -dname "CN=Android Debug,O=Android,C=US"
+          "${ANDROID_SDK_ROOT}/build-tools/34.0.0/zipalign" -p 4 "$APK" ladybird-aligned.apk
+          "${ANDROID_SDK_ROOT}/build-tools/34.0.0/apksigner" sign \
+            --ks ladybird-debug.keystore --ks-pass pass:android --key-pass pass:android \
+            --out ladybird-android.apk ladybird-aligned.apk
+          "${ANDROID_SDK_ROOT}/build-tools/34.0.0/apksigner" verify ladybird-android.apk
+          ls -lh ladybird-android.apk
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ladybird-android-apk
+          path: ${{ github.workspace }}/UI/Android/ladybird-android.apk
