@@ -23,13 +23,59 @@ jobs:
           ref: 58932c0cbf0c24dcbe604378222359ef88019551
           fetch-depth: 1
 
-      - name: Set Up Environment
-        id: setup
-        uses: ./.github/actions/setup
-        with:
-          os: 'Android'
-          arch: 'Lagom'
-          build_preset: 'Release'
+      - name: Set up environment
+        shell: bash
+        run: |
+          echo "LADYBIRD_SOURCE_DIR=${GITHUB_WORKSPACE}" >> "$GITHUB_ENV"
+          echo "CCACHE_DIR=${GITHUB_WORKSPACE}/.ccache" >> "$GITHUB_ENV"
+          echo "SCCACHE_DIR=${GITHUB_WORKSPACE}/.sccache" >> "$GITHUB_ENV"
+          echo "SCCACHE_CACHE_SIZE=2G" >> "$GITHUB_ENV"
+          echo "SCCACHE_IDLE_TIMEOUT=0" >> "$GITHUB_ENV"
+          echo "GIT_CONFIG_GLOBAL=${RUNNER_TEMP}/gitconfig" >> "$GITHUB_ENV"
+          git config --file "${RUNNER_TEMP}/gitconfig" --add safe.directory "${GITHUB_WORKSPACE}"
+          echo "/opt/homebrew/opt/llvm@22/bin" >> "$GITHUB_PATH"
+          python_bin=$(python3 "${GITHUB_WORKSPACE}/Meta/Utils/python_environment.py" --print-bin | tr -d '\r')
+          echo "${python_bin}" >> "$GITHUB_PATH"
+          echo "pythonLocation=$(dirname "${python_bin}")" >> "$GITHUB_ENV"
+
+      - name: Install dependencies (brew)
+        shell: bash
+        run: |
+          brew update
+          brew unlink openssl@3 || true
+          brew install autoconf autoconf-archive automake bash ccache coreutils libtool llvm@22 nasm ninja pkg-config sccache unzip
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Warm up the Rust toolchain
+        shell: bash
+        run: |
+          rustup toolchain install && cargo --version && rustc --version
+
+      - name: Install wasm-tools
+        shell: bash
+        run: |
+          VERSION=1.243.0
+          NAME="wasm-tools-${VERSION}-aarch64-macos"
+          curl --fail --location --output "${NAME}.tar.gz" "https://github.com/bytecodealliance/wasm-tools/releases/download/v${VERSION}/${NAME}.tar.gz"
+          tar -xzf "${NAME}.tar.gz"
+          rm "${NAME}.tar.gz"
+          mv "${NAME}" wasm-tools
+          echo "${GITHUB_WORKSPACE}/wasm-tools" >> "$GITHUB_PATH"
+
+      - name: Fetch cargo dependencies
+        shell: bash
+        run: |
+          for manifest in Cargo.toml Libraries/LibJS/Flap/Cargo.toml; do
+            if [ -f "${manifest}" ]; then
+              cargo fetch --locked --manifest-path "${manifest}"
+            fi
+          done
+
+      - name: Install vcpkg
+        shell: bash
+        run: ./Meta/ladybird.py vcpkg --preset Release
 
       - name: Set Up Java
         uses: actions/setup-java@v4
