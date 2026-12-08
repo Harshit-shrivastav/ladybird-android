@@ -118,6 +118,23 @@ jobs:
           print(pf.read_text()[:400])
           PYEOF
 
+      - name: Add harfbuzz to Android vcpkg manifest
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: |
+          python3 - <<'PYEOF'
+          import json, pathlib
+          p = pathlib.Path('vcpkg.json')
+          data = json.loads(p.read_text())
+          deps = data['dependencies']
+          assert not any(isinstance(d, dict) and d.get('name') == 'harfbuzz' and d.get('platform') == 'android' for d in deps)
+          entry = {"name": "harfbuzz", "platform": "android"}
+          idx = max(i for i, d in enumerate(deps) if isinstance(d, dict) and d.get('name') == 'harfbuzz')
+          deps.insert(idx + 1, entry)
+          p.write_text(json.dumps(data, indent=2) + '\n')
+          print('inserted harfbuzz android entry at index', idx + 1)
+          PYEOF
+
       - name: Build arm64 release APK
         working-directory: ${{ github.workspace }}/UI/Android
         run: |
