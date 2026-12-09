@@ -227,6 +227,8 @@ jobs:
               'endif()',
               old2])
           s = s.replace(old2, new2, 1)
+          assert 'set(RUSTC_TARGET_FLAGS -Dwarnings' in s
+          s = s.replace('set(RUSTC_TARGET_FLAGS -Dwarnings', 'set(RUSTC_TARGET_FLAGS -Awarnings', 1)
           p.write_text(s)
           p = pathlib.Path('Libraries/LibWebView/HelperProcess.h')
           s = p.read_text()
@@ -299,7 +301,7 @@ jobs:
         timeout-minutes: 120
         run: |
           cd "${GITHUB_WORKSPACE}"/UI/Android/.cxx/RelWithDebInfo/*/arm64-v8a
-          ninja -k 0 > /tmp/ninja_all.log 2>&1 || true
+          ninja -k 0 ladybird webcontentservice requestserverservice imagedecoderservice > /tmp/ninja_all.log 2>&1 || true
           echo "=== distinct errors ==="
           grep -E 'error:|FAILED:|undefined symbol|ld: error' /tmp/ninja_all.log | sed -E 's#/Users/runner/work/ladybird-android/ladybird-android/##g' | cut -c1-300 | sort -u | head -300
           echo "=== linker context ==="
