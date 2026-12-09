@@ -145,6 +145,63 @@ jobs:
           sed -i '' 's/^if (BROTLI_EXECUTABLE)$/if (BROTLI_EXECUTABLE AND NOT ANDROID)/' Meta/CMake/licenses.cmake
           grep -n 'if (BROTLI_EXECUTABLE' Meta/CMake/licenses.cmake
 
+      - name: Patch stale Android glue (batch 2)
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: |
+          python3 - <<'PYEOF'
+          import pathlib
+          p = pathlib.Path('Libraries/LibCore/EventLoopImplementationUnix.cpp')
+          s = p.read_text()
+          old = 'ThreadEventQueue::current().post_event(notifier, Core::Event::Type::NotifierActivation);'
+          assert old in s
+          p.write_text(s.replace(old, 'ThreadEventQueue::current().post_event(&notifier, Core::Event::Type::NotifierActivation);'))
+          p = pathlib.Path('UI/Android/src/main/cpp/JNIHelpers.cpp')
+          s = p.read_text()
+          a = s.index('    auto as_utf16')
+          b = s.index('}\n', s.index('return m_env->NewString'))
+          body = '\n'.join([
+              '    auto as_utf16 = Utf16String::from_utf8(str);',
+              '    Vector<jchar> units;',
+              '    for (size_t i = 0; i < as_utf16.length_in_code_units(); ++i)',
+              '        units.append(static_cast<jchar>(as_utf16.code_unit_at(i)));',
+              '    return m_env->NewString(units.data(), units.size());',
+              ''])
+          s = s[:a] + body + s[b:]
+          s = s.replace('#include <AK/Utf16View.h>', '#include <AK/Utf16String.h>\n#include <AK/Utf16View.h>\n#include <AK/Vector.h>')
+          p.write_text(s)
+          p = pathlib.Path('UI/Android/src/main/cpp/WebContentService.cpp')
+          s = p.read_text()
+          p.write_text(s.replace('#include <LibMedia/Audio/Loader.h>\n', ''))
+          p = pathlib.Path('Services/RequestServer/ConnectionFromClient.h')
+          s = p.read_text()
+          s = s.replace('#include <AK/Badge.h>', '#include <AK/Badge.h>\n#include <curl/curl.h>', 1)
+          s = s.replace('    friend class ControlConnectionFromClient;', '    friend class ControlConnectionFromClient;\n    friend ErrorOr<int> (::service_main)(int);', 1)
+          s = s.replace('namespace RequestServer {', 'ErrorOr<int> service_main(int);\n\nnamespace RequestServer {', 1)
+          p.write_text(s)
+          p = pathlib.Path('UI/Android/src/main/cpp/RequestServerService.cpp')
+          s = p.read_text()
+          a = s.index('    auto& event_loop')
+          b = s.index('    return event_loop.exec();')
+          new = '\n'.join([
+              '    auto& event_loop = Core::EventLoop::initialize_for_current_thread();',
+              '',
+              '    TRY(RequestServer::initialize_libcurl());',
+              '',
+              '    static RequestServer::ConnectionFromClient::ConnectionMap connections;',
+              '    static RequestServer::ConnectionFromClient::RequestTransferLeaseMap request_transfer_leases;',
+              '',
+              '    auto socket = TRY(Core::LocalSocket::adopt_fd(ipc_socket));',
+              '    auto client = adopt_ref(*new RequestServer::ConnectionFromClient(make<IPC::Transport>(move(socket)), RequestServer::IsPrivate::No, RequestServer::SiteBinding::Unrestricted, connections, request_transfer_leases, {}));',
+              '    (void)client;',
+              '',
+              ''])
+          s = s[:a] + new + s[b:]
+          s = s.replace('#include <RequestServer/ConnectionFromClient.h>', '#include <RequestServer/ConnectionFromClient.h>\n#include <RequestServer/CURL.h>')
+          p.write_text(s)
+          PYEOF
+          sed -n 1,40p UI/Android/src/main/cpp/RequestServerService.cpp
+
       - name: Build arm64 release APK
         working-directory: ${{ github.workspace }}/UI/Android
         run: |
