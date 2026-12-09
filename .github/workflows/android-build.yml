@@ -239,6 +239,15 @@ jobs:
           assert old3 in s
           s = s.replace(old3, '(make<IPC::Transport>(move(webcontent_socket)), false)', 1)
           p.write_text(s)
+          p = pathlib.Path('Libraries/LibIPC/Rust/src/shared_memory.rs')
+          s = p.read_text()
+          s = s.replace('#[cfg(not(target_os = "linux"))]', '#[cfg(not(any(target_os = "linux", target_os = "android")))]')
+          s = s.replace('#[cfg(target_os = "linux")]', '#[cfg(any(target_os = "linux", target_os = "android"))]')
+          p.write_text(s)
+          p = pathlib.Path('Libraries/LibSandbox/Sandbox.cpp')
+          s = p.read_text()
+          s += '\n'.join(['', '#if defined(AK_OS_ANDROID)', '#    include <LibSandbox/ConnectBroker.h>', 'namespace Sandbox {', 'void set_connect_broker_fd(int) { }', '}', '#endif', ''])
+          p.write_text(s)
           PYEOF
           grep -n "new_client_connection" UI/Android/src/main/cpp/*.cpp
 
@@ -261,6 +270,8 @@ jobs:
           ninja -k 0 > /tmp/ninja_all.log 2>&1 || true
           echo "=== distinct errors ==="
           grep -E 'error:|FAILED:|undefined symbol|ld: error' /tmp/ninja_all.log | sed -E 's#/Users/runner/work/ladybird-android/ladybird-android/##g' | cut -c1-300 | sort -u | head -300
+          echo "=== linker context ==="
+          grep -n -B40 -m2 'linker command failed' /tmp/ninja_all.log | sed -E 's#/Users/runner/work/ladybird-android/ladybird-android/##g' | cut -c1-400 | head -150
 
       - name: Sign APK
         working-directory: ${{ github.workspace }}/UI/Android
