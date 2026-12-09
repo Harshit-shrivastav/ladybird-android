@@ -1,9 +1,9 @@
 name: Build Ladybird Android APK
 
 # Builds the Ladybird browser (LibWeb engine) Android UI from the last upstream
-# commit that still contained the Android port (parent of 48d36b1709,
-# "Everywhere: Remove the Android port for now"), using the upstream
-# nightly-android.yml recipe, trimmed to arm64 release APK + signing.
+# commit where the Android port was actively maintained (2025-07-10,
+# "Android: Workaround the system certificate issue"), using the upstream
+# nightly-android.yml recipe, but producing a signed arm64 release APK.
 
 on:
   workflow_dispatch:
@@ -11,6 +11,7 @@ on:
 env:
   LADYBIRD_SOURCE_DIR: ${{ github.workspace }}
   CCACHE_DIR: ${{ github.workspace }}/.ccache
+  VCPKG_ROOT: ${{ github.workspace }}/Build/vcpkg
 
 jobs:
   build:
@@ -20,62 +21,14 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: LadybirdBrowser/ladybird
-          ref: 58932c0cbf0c24dcbe604378222359ef88019551
+          ref: f26a898ffc027a8885cfb32946089a8d6c392c00
           fetch-depth: 1
 
-      - name: Set up environment
-        shell: bash
-        run: |
-          echo "LADYBIRD_SOURCE_DIR=${GITHUB_WORKSPACE}" >> "$GITHUB_ENV"
-          echo "CCACHE_DIR=${GITHUB_WORKSPACE}/.ccache" >> "$GITHUB_ENV"
-          echo "SCCACHE_DIR=${GITHUB_WORKSPACE}/.sccache" >> "$GITHUB_ENV"
-          echo "SCCACHE_CACHE_SIZE=2G" >> "$GITHUB_ENV"
-          echo "SCCACHE_IDLE_TIMEOUT=0" >> "$GITHUB_ENV"
-          echo "GIT_CONFIG_GLOBAL=${RUNNER_TEMP}/gitconfig" >> "$GITHUB_ENV"
-          git config --file "${RUNNER_TEMP}/gitconfig" --add safe.directory "${GITHUB_WORKSPACE}"
-          echo "/opt/homebrew/opt/llvm@22/bin" >> "$GITHUB_PATH"
-          python_bin=$(python3 "${GITHUB_WORKSPACE}/Meta/Utils/python_environment.py" --print-bin | tr -d '\r')
-          echo "${python_bin}" >> "$GITHUB_PATH"
-          echo "pythonLocation=$(dirname "${python_bin}")" >> "$GITHUB_ENV"
-
-      - name: Install dependencies (brew)
-        shell: bash
-        run: |
-          brew update
-          brew unlink openssl@3 || true
-          brew install autoconf autoconf-archive automake bash ccache coreutils libtool llvm@22 nasm ninja pkg-config sccache unzip
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Warm up the Rust toolchain
-        shell: bash
-        run: |
-          rustup toolchain install && cargo --version && rustc --version
-
-      - name: Install wasm-tools
-        shell: bash
-        run: |
-          VERSION=1.243.0
-          NAME="wasm-tools-${VERSION}-aarch64-macos"
-          curl --fail --location --output "${NAME}.tar.gz" "https://github.com/bytecodealliance/wasm-tools/releases/download/v${VERSION}/${NAME}.tar.gz"
-          tar -xzf "${NAME}.tar.gz"
-          rm "${NAME}.tar.gz"
-          mv "${NAME}" wasm-tools
-          echo "${GITHUB_WORKSPACE}/wasm-tools" >> "$GITHUB_PATH"
-
-      - name: Fetch cargo dependencies
-        shell: bash
-        run: |
-          for manifest in Cargo.toml Libraries/LibJS/Flap/Cargo.toml; do
-            if [ -f "${manifest}" ]; then
-              cargo fetch --locked --manifest-path "${manifest}"
-            fi
-          done
-
-      - name: Install vcpkg
-        shell: bash
-        run: ./Meta/ladybird.py vcpkg --preset Release
+      - name: Set Up Environment
+        uses: ./.github/actions/setup
+        with:
+          os: Android
+          arch: 'Lagom'
 
       - name: Set Up Java
         uses: actions/setup-java@v4
@@ -92,205 +45,15 @@ jobs:
           path: |
             ${{ github.workspace }}/.ccache
             ${{ github.workspace }}/Build/caches
-          key: ladybird-android-${{ github.run_id }}
+          key: ladybird-android-old-${{ github.run_id }}
           restore-keys: |
-            ladybird-android-
+            ladybird-android-old-
 
-      - name: Install Android SDK components and accept licenses
+      - name: Install Android SDK components
         run: |
           yes | "${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" --licenses || true
           yes | "${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "build-tools;34.0.0" "platforms;android-35"
           yes | "${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" "ndk;29.0.13599879" || true
-
-      - name: Patch libpsl overlay port for Android cross build
-        shell: bash
-        working-directory: ${{ github.workspace }}/Meta/CMake/vcpkg/overlay-ports/libpsl
-        run: |
-          printf '%s\n' '--- a/meson.build' '+++ b/meson.build' '@@ -4,5 +4,4 @@' ' ' " cc = meson.get_compiler('c')" "-build_cc = meson.get_compiler('c', native : true)" ' ' " enable_runtime = get_option('runtime')" '@@ -175,8 +174,6 @@' '     return 0;' ' }' " '''" '-copyright_cmd = build_cc.run(copyright_prog)' '-copyright_date = copyright_cmd.stdout().strip()' "-_cdata.set('COPYRIGHT_MONTH', copyright_date.split()[0])" "-_cdata.set('COPYRIGHT_YEAR', copyright_date.split()[1])" "+_cdata.set('COPYRIGHT_MONTH', 'November')" "+_cdata.set('COPYRIGHT_YEAR', '2026')" ' ' > fix-cross-copyright.patch
-          cat fix-cross-copyright.patch
-          python3 - <<'PYEOF'
-          import pathlib
-          pf = pathlib.Path('portfile.cmake')
-          text = pf.read_text()
-          assert 'HEAD_REF master' in text
-          text = text.replace('    HEAD_REF master\n', '    HEAD_REF master\n    PATCHES "fix-cross-copyright.patch"\n')
-          pf.write_text(text)
-          print(pf.read_text()[:400])
-          PYEOF
-
-      - name: Add harfbuzz to Android vcpkg manifest
-        shell: bash
-        working-directory: ${{ github.workspace }}
-        run: |
-          python3 - <<'PYEOF'
-          import json, pathlib
-          p = pathlib.Path('vcpkg.json')
-          data = json.loads(p.read_text())
-          deps = data['dependencies']
-          assert not any(isinstance(d, dict) and d.get('name') == 'harfbuzz' and d.get('platform') == 'android' for d in deps)
-          entry = {"name": "harfbuzz", "platform": "android"}
-          idx = max(i for i, d in enumerate(deps) if isinstance(d, dict) and d.get('name') == 'harfbuzz')
-          deps.insert(idx + 1, entry)
-          p.write_text(json.dumps(data, indent=2) + '\n')
-          print('inserted harfbuzz android entry at index', idx + 1)
-          PYEOF
-
-      - name: Fix stale Android service API usage
-        shell: bash
-        working-directory: ${{ github.workspace }}/UI/Android/src/main/cpp
-        run: |
-          sed -i '' -E 's/auto (client|webcontent_client) = TRY\((.*)::try_create\((.*)\)\);/auto \1 = IPC::new_client_connection<\2>(\3);/' ImageDecoderService.cpp RequestServerService.cpp WebContentService.cpp
-          grep -n 'new_client_connection\|try_create' ImageDecoderService.cpp RequestServerService.cpp WebContentService.cpp
-          cd "${GITHUB_WORKSPACE}"
-          sed -i '' 's/^if (BROTLI_EXECUTABLE)$/if (BROTLI_EXECUTABLE AND NOT ANDROID)/' Meta/CMake/licenses.cmake
-          grep -n 'if (BROTLI_EXECUTABLE' Meta/CMake/licenses.cmake
-
-      - name: Patch stale Android glue (batch 2)
-        shell: bash
-        working-directory: ${{ github.workspace }}
-        run: |
-          python3 - <<'PYEOF'
-          import pathlib
-          p = pathlib.Path('Libraries/LibCore/EventLoopImplementationUnix.cpp')
-          s = p.read_text()
-          old = 'ThreadEventQueue::current().post_event(notifier, Core::Event::Type::NotifierActivation);'
-          assert old in s
-          p.write_text(s.replace(old, 'ThreadEventQueue::current().post_event(&notifier, Core::Event::Type::NotifierActivation);'))
-          p = pathlib.Path('UI/Android/src/main/cpp/JNIHelpers.cpp')
-          s = p.read_text()
-          a = s.index('    auto as_utf16')
-          b = s.index('}\n', s.index('return m_env->NewString'))
-          body = '\n'.join([
-              '    auto as_utf16 = Utf16String::from_utf8(str);',
-              '    Vector<jchar> units;',
-              '    for (size_t i = 0; i < as_utf16.length_in_code_units(); ++i)',
-              '        units.append(static_cast<jchar>(as_utf16.code_unit_at(i)));',
-              '    return m_env->NewString(units.data(), units.size());',
-              ''])
-          s = s[:a] + body + s[b:]
-          s = s.replace('#include <AK/Utf16View.h>', '#include <AK/Utf16String.h>\n#include <AK/Utf16View.h>\n#include <AK/Vector.h>')
-          p.write_text(s)
-          p = pathlib.Path('UI/Android/src/main/cpp/WebContentService.cpp')
-          s = p.read_text()
-          p.write_text(s.replace('#include <LibMedia/Audio/Loader.h>\n', ''))
-          p = pathlib.Path('Services/RequestServer/ConnectionFromClient.h')
-          s = p.read_text()
-          s = s.replace('#include <AK/Badge.h>', '#include <AK/Badge.h>\n#include <curl/curl.h>', 1)
-          s = s.replace('    friend class ControlConnectionFromClient;', '    friend class ControlConnectionFromClient;\n    friend ErrorOr<int> (::service_main)(int);', 1)
-          s = s.replace('namespace RequestServer {', 'ErrorOr<int> service_main(int);\n\nnamespace RequestServer {', 1)
-          p.write_text(s)
-          p = pathlib.Path('UI/Android/src/main/cpp/RequestServerService.cpp')
-          s = p.read_text()
-          a = s.index('    auto& event_loop')
-          b = s.index('    return event_loop.exec();')
-          new = '\n'.join([
-              '    auto& event_loop = Core::EventLoop::initialize_for_current_thread();',
-              '',
-              '    TRY(RequestServer::initialize_libcurl());',
-              '',
-              '    static RequestServer::ConnectionFromClient::ConnectionMap connections;',
-              '    static RequestServer::ConnectionFromClient::RequestTransferLeaseMap request_transfer_leases;',
-              '',
-              '    auto socket = TRY(Core::LocalSocket::adopt_fd(ipc_socket));',
-              '    auto client = adopt_ref(*new RequestServer::ConnectionFromClient(make<IPC::Transport>(move(socket)), RequestServer::IsPrivate::No, RequestServer::SiteBinding::Unrestricted, connections, request_transfer_leases, {}));',
-              '    (void)client;',
-              '',
-              ''])
-          s = s[:a] + new + s[b:]
-          s = s.replace('#include <RequestServer/ConnectionFromClient.h>', '#include <RequestServer/ConnectionFromClient.h>\n#include <RequestServer/CURL.h>')
-          p.write_text(s)
-          PYEOF
-          sed -n 1,40p UI/Android/src/main/cpp/RequestServerService.cpp
-
-      - name: Patch Android Rust target and glue (batch 3)
-        shell: bash
-        working-directory: ${{ github.workspace }}
-        run: |
-          rustup target add aarch64-linux-android
-          python3 - <<'PYEOF'
-          import pathlib
-          p = pathlib.Path('Meta/CMake/rust_crate.cmake')
-          s = p.read_text()
-          old = '    set(RUST_TARGET_TRIPLE "${host_triple}" CACHE INTERNAL "Rust target triple")'
-          assert old in s
-          new = '\n'.join([
-              '    if (ANDROID)',
-              '        set(host_triple "aarch64-linux-android")',
-              '    endif()',
-              old])
-          s = s.replace(old, new, 1)
-          old2 = 'list(JOIN RUSTC_TARGET_FLAGS " " RUSTC_TARGET_FLAGS)'
-          assert old2 in s
-          new2 = '\n'.join([
-              'if (ANDROID)',
-              '    list(APPEND RUSTC_TARGET_FLAGS -Clink-arg=--target=aarch64-linux-android${ANDROID_PLATFORM_LEVEL})',
-              'endif()',
-              old2])
-          s = s.replace(old2, new2, 1)
-          assert 'set(RUSTC_TARGET_FLAGS -Dwarnings' in s
-          s = s.replace('set(RUSTC_TARGET_FLAGS -Dwarnings', 'set(RUSTC_TARGET_FLAGS -Awarnings', 1)
-          p.write_text(s)
-          p = pathlib.Path('Libraries/LibWebView/HelperProcess.h')
-          s = p.read_text()
-          assert '#include <LibWebView/BrowsingSession.h>' in s
-          s = s.replace('#include <LibWebView/BrowsingSession.h>', '#include <LibWebView/BrowsingSession.h>\n#include <LibWebView/Options.h>', 1)
-          p.write_text(s)
-          p = pathlib.Path('UI/Android/src/main/cpp/WebContentService.cpp')
-          s = p.read_text()
-          old3 = '(make<IPC::Transport>(move(webcontent_socket)))'
-          assert old3 in s
-          s = s.replace(old3, '(make<IPC::Transport>(move(webcontent_socket)), false)', 1)
-          p.write_text(s)
-          p = pathlib.Path('Libraries/LibIPC/Rust/src/shared_memory.rs')
-          s = p.read_text()
-          s = s.replace('#[cfg(not(target_os = "linux"))]', '#[cfg(not(any(target_os = "linux", target_os = "android")))]')
-          s = s.replace('#[cfg(target_os = "linux")]', '#[cfg(any(target_os = "linux", target_os = "android"))]')
-          p.write_text(s)
-          p = pathlib.Path('Libraries/LibSandbox/Sandbox.cpp')
-          s = p.read_text()
-          s += '\n'.join(['', '#if defined(AK_OS_ANDROID)', '#    include <LibSandbox/ConnectBroker.h>', 'namespace Sandbox {', 'void set_connect_broker_fd(int) { }', '}', '#endif', ''])
-          p.write_text(s)
-          # batch 5
-          p = pathlib.Path('Libraries/LibWasm/Engine/src/runtime/interpreter.rs')
-          s = p.read_text()
-          anchor = '    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]\n    unsafe fn instruction_pointer'
-          assert anchor in s
-          fn = '\n'.join([
-              '    #[cfg(all(target_os = "android", target_arch = "aarch64"))]',
-              '    unsafe fn instruction_pointer(context: *mut libc::c_void) -> *mut usize {',
-              '        unsafe {',
-              '            let context = context.cast::<libc::ucontext_t>();',
-              '            (&raw mut (*context).uc_mcontext.pc).cast()',
-              '        }',
-              '    }',
-              '',
-              ''])
-          s = s.replace(anchor, fn + anchor, 1)
-          p.write_text(s)
-          p = pathlib.Path('UI/Android/src/main/cpp/RequestServerService.cpp')
-          s = p.read_text()
-          assert 'extern ByteString g_default_certificate_path;' in s
-          s = s.replace('extern ByteString g_default_certificate_path;', 'OwnPtr<ResourceSubstitutionMap> g_resource_substitution_map;', 1)
-          old = 'RequestServer::g_default_certificate_path = ByteString::formatted("{}/cacert.pem", WebView::s_ladybird_resource_root);'
-          assert old in s
-          s = s.replace(old, 'RequestServer::set_default_certificate_path(ByteString::formatted("{}/cacert.pem", WebView::s_ladybird_resource_root));', 1)
-          s = s.replace('#include <RequestServer/ConnectionFromClient.h>', '#include <RequestServer/ConnectionFromClient.h>\n#include <RequestServer/Resolver.h>\n#include <RequestServer/ResourceSubstitutionMap.h>', 1)
-          p.write_text(s)
-          p = pathlib.Path('UI/Android/build.gradle.kts')
-          s = p.read_text()
-          old = 'cppFlags += "-std=c++23"'
-          assert old in s
-          s = s.replace(old, old + '\n                targets += listOf("ladybird", "webcontentservice", "requestserverservice", "imagedecoderservice")', 1)
-          s = s.replace('"-DVCPKG_TARGET_ANDROID=ON"', '"-DVCPKG_TARGET_ANDROID=ON",\n                    "-DCMAKE_SHARED_LINKER_FLAGS=-Wl,--allow-multiple-definition -Wl,--error-limit=0"', 1)
-          p.write_text(s)
-          p = pathlib.Path('UI/CMakeLists.txt')
-          s = p.read_text()
-          old = 'add_dependencies(ladybird ${ladybird_helper_processes})'
-          assert old in s
-          s = s.replace(old, 'if (NOT ANDROID AND NOT VCPKG_TARGET_ANDROID)\n    ' + old + '\nendif()', 1)
-          p.write_text(s)
-          PYEOF
-          grep -n "new_client_connection" UI/Android/src/main/cpp/*.cpp
 
       - name: Build arm64 release APK
         working-directory: ${{ github.workspace }}/UI/Android
@@ -301,18 +64,16 @@ jobs:
           GRADLE_OPTS: '-Xmx3072m'
           LADYBIRD_CACHE_DIR: ${{ github.workspace }}/Build/caches
 
-      - name: Collect all compile errors
+      - name: Collect compile errors
         if: failure()
         continue-on-error: true
         shell: bash
-        timeout-minutes: 120
+        timeout-minutes: 60
         run: |
           cd "${GITHUB_WORKSPACE}"/UI/Android/.cxx/RelWithDebInfo/*/arm64-v8a
-          ninja -k 0 ladybird webcontentservice requestserverservice imagedecoderservice > /tmp/ninja_all.log 2>&1 || true
+          ninja -k 0 > /tmp/ninja_all.log 2>&1 || true
           echo "=== distinct errors ==="
           grep -E 'error:|FAILED:|undefined symbol|ld: error' /tmp/ninja_all.log | sed -E 's#/Users/runner/work/ladybird-android/ladybird-android/##g' | cut -c1-300 | sort -u | head -300
-          echo "=== linker context ==="
-          grep -n -B40 -m2 'linker command failed' /tmp/ninja_all.log | sed -E 's#/Users/runner/work/ladybird-android/ladybird-android/##g' | cut -c1-400 | head -150
 
       - name: Sign APK
         working-directory: ${{ github.workspace }}/UI/Android
