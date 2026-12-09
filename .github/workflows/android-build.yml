@@ -154,6 +154,17 @@ jobs:
           GRADLE_OPTS: '-Xmx3072m'
           LADYBIRD_CACHE_DIR: ${{ github.workspace }}/Build/caches
 
+      - name: Collect all compile errors
+        if: failure()
+        continue-on-error: true
+        shell: bash
+        timeout-minutes: 120
+        run: |
+          cd "${GITHUB_WORKSPACE}"/UI/Android/.cxx/RelWithDebInfo/*/arm64-v8a
+          ninja -k 0 > /tmp/ninja_all.log 2>&1 || true
+          echo "=== distinct errors ==="
+          grep -E 'error:|FAILED:|undefined symbol|ld: error' /tmp/ninja_all.log | sed -E 's#/Users/runner/work/ladybird-android/ladybird-android/##g' | cut -c1-300 | sort -u | head -300
+
       - name: Sign APK
         working-directory: ${{ github.workspace }}/UI/Android
         run: |
