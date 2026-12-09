@@ -55,6 +55,22 @@ jobs:
           yes | "${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "build-tools;34.0.0" "platforms;android-35"
           yes | "${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" "ndk;29.0.13599879" || true
 
+      - name: Match Lagom tools build type to the app
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: |
+          python3 - <<'PYEOF'
+          import pathlib
+          p = pathlib.Path('UI/Android/BuildLagomTools.sh')
+          t = p.read_text()
+          assert '-DCMAKE_BUILD_TYPE' not in t
+          old = '-Dpackage=LagomTools'
+          assert old in t
+          t = t.replace(old, old + ' -DCMAKE_BUILD_TYPE=RelWithDebInfo', 1)
+          p.write_text(t)
+          print([l for l in t.splitlines() if 'CMAKE_BUILD_TYPE' in l])
+          PYEOF
+
       - name: Build arm64 release APK
         working-directory: ${{ github.workspace }}/UI/Android
         run: |
