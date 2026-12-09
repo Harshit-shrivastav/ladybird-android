@@ -202,6 +202,46 @@ jobs:
           PYEOF
           sed -n 1,40p UI/Android/src/main/cpp/RequestServerService.cpp
 
+      - name: Patch Android Rust target and glue (batch 3)
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: |
+          rustup target add aarch64-linux-android
+          python3 - <<'PYEOF'
+          import pathlib
+          p = pathlib.Path('Meta/CMake/rust_crate.cmake')
+          s = p.read_text()
+          old = '    set(RUST_TARGET_TRIPLE "${host_triple}" CACHE INTERNAL "Rust target triple")'
+          assert old in s
+          new = '\n'.join([
+              '    if (ANDROID)',
+              '        set(host_triple "aarch64-linux-android")',
+              '    endif()',
+              old])
+          s = s.replace(old, new, 1)
+          old2 = 'list(JOIN RUSTC_TARGET_FLAGS " " RUSTC_TARGET_FLAGS)'
+          assert old2 in s
+          new2 = '\n'.join([
+              'if (ANDROID)',
+              '    list(APPEND RUSTC_TARGET_FLAGS -Clink-arg=--target=aarch64-linux-android${ANDROID_PLATFORM_LEVEL})',
+              'endif()',
+              old2])
+          s = s.replace(old2, new2, 1)
+          p.write_text(s)
+          p = pathlib.Path('Libraries/LibWebView/HelperProcess.h')
+          s = p.read_text()
+          assert '#include <LibWebView/BrowsingSession.h>' in s
+          s = s.replace('#include <LibWebView/BrowsingSession.h>', '#include <LibWebView/BrowsingSession.h>\n#include <LibWebView/Options.h>', 1)
+          p.write_text(s)
+          p = pathlib.Path('UI/Android/src/main/cpp/WebContentService.cpp')
+          s = p.read_text()
+          old3 = '(make<IPC::Transport>(move(webcontent_socket)))'
+          assert old3 in s
+          s = s.replace(old3, '(make<IPC::Transport>(move(webcontent_socket)), false)', 1)
+          p.write_text(s)
+          PYEOF
+          grep -n "new_client_connection" UI/Android/src/main/cpp/*.cpp
+
       - name: Build arm64 release APK
         working-directory: ${{ github.workspace }}/UI/Android
         run: |
