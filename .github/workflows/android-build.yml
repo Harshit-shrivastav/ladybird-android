@@ -281,6 +281,7 @@ jobs:
           old = 'cppFlags += "-std=c++23"'
           assert old in s
           s = s.replace(old, old + '\n                targets += listOf("ladybird", "webcontentservice", "requestserverservice", "imagedecoderservice")', 1)
+          s = s.replace('"-DVCPKG_TARGET_ANDROID=ON"', '"-DVCPKG_TARGET_ANDROID=ON",\n                    "-DCMAKE_SHARED_LINKER_FLAGS=-Wl,--allow-multiple-definition -Wl,--error-limit=0"', 1)
           p.write_text(s)
           PYEOF
           grep -n "new_client_connection" UI/Android/src/main/cpp/*.cpp
