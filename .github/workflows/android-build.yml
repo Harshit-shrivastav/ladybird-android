@@ -248,6 +248,38 @@ jobs:
           s = p.read_text()
           s += '\n'.join(['', '#if defined(AK_OS_ANDROID)', '#    include <LibSandbox/ConnectBroker.h>', 'namespace Sandbox {', 'void set_connect_broker_fd(int) { }', '}', '#endif', ''])
           p.write_text(s)
+          # batch 5
+          p = pathlib.Path('Libraries/LibWasm/Engine/src/runtime/interpreter.rs')
+          s = p.read_text()
+          anchor = '    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]\n    unsafe fn instruction_pointer'
+          assert anchor in s
+          fn = '\n'.join([
+              '    #[cfg(all(target_os = "android", target_arch = "aarch64"))]',
+              '    unsafe fn instruction_pointer(context: *mut libc::c_void) -> *mut usize {',
+              '        unsafe {',
+              '            let context = context.cast::<libc::ucontext_t>();',
+              '            (&raw mut (*context).uc_mcontext.pc).cast()',
+              '        }',
+              '    }',
+              '',
+              ''])
+          s = s.replace(anchor, fn + anchor, 1)
+          p.write_text(s)
+          p = pathlib.Path('UI/Android/src/main/cpp/RequestServerService.cpp')
+          s = p.read_text()
+          assert 'extern ByteString g_default_certificate_path;' in s
+          s = s.replace('extern ByteString g_default_certificate_path;', 'OwnPtr<ResourceSubstitutionMap> g_resource_substitution_map;', 1)
+          old = 'RequestServer::g_default_certificate_path = ByteString::formatted("{}/cacert.pem", WebView::s_ladybird_resource_root);'
+          assert old in s
+          s = s.replace(old, 'RequestServer::set_default_certificate_path(ByteString::formatted("{}/cacert.pem", WebView::s_ladybird_resource_root));', 1)
+          s = s.replace('#include <RequestServer/ConnectionFromClient.h>', '#include <RequestServer/ConnectionFromClient.h>\n#include <RequestServer/Resolver.h>\n#include <RequestServer/ResourceSubstitutionMap.h>', 1)
+          p.write_text(s)
+          p = pathlib.Path('UI/Android/build.gradle.kts')
+          s = p.read_text()
+          old = 'cppFlags += "-std=c++23"'
+          assert old in s
+          s = s.replace(old, old + '\n                targets += listOf("ladybird", "webcontentservice", "requestserverservice", "imagedecoderservice")', 1)
+          p.write_text(s)
           PYEOF
           grep -n "new_client_connection" UI/Android/src/main/cpp/*.cpp
 
