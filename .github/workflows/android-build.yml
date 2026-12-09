@@ -94,8 +94,12 @@ jobs:
       - name: Sign APK
         working-directory: ${{ github.workspace }}/UI/Android
         run: |
-          APK=$(find . -name 'app-release-unsigned.apk' | head -1)
+          echo "=== apks found ==="
+          find . -name '*.apk' | head -20
+          APK=$(find . -name '*-unsigned.apk' | head -1)
+          if [ -z "$APK" ]; then APK=$(find . -name '*.apk' | head -1); fi
           echo "Unsigned APK: $APK"
+          test -n "$APK"
           keytool -genkeypair -v -keystore ladybird-debug.keystore -alias androiddebugkey \
             -keyalg RSA -keysize 2048 -validity 10000 \
             -storepass android -keypass android -dname "CN=Android Debug,O=Android,C=US"
@@ -105,6 +109,8 @@ jobs:
             --out ladybird-android.apk ladybird-aligned.apk
           "${ANDROID_SDK_ROOT}/build-tools/34.0.0/apksigner" verify ladybird-android.apk
           ls -lh ladybird-android.apk
+          echo "=== apk contents ==="
+          unzip -l ladybird-android.apk | grep -E 'classes.*dex|lib/arm64-v8a/|AndroidManifest' | head -20
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
