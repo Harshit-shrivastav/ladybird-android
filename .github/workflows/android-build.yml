@@ -71,21 +71,26 @@ jobs:
           print([l for l in t.splitlines() if 'CMAKE_BUILD_TYPE' in l])
           PYEOF
 
-      - name: Compress native libraries in the APK
+      - name: Build engine libraries as shared libraries
         shell: bash
         working-directory: ${{ github.workspace }}
         run: |
           python3 - <<'PYEOF'
           import pathlib
-          p = pathlib.Path('UI/Android/build.gradle.kts')
-          t = p.read_text()
-          assert 'useLegacyPackaging' not in t
-          anchor = '    buildTypes {'
-          assert anchor in t
-          insert = '    packaging {\n        jniLibs {\n            useLegacyPackaging = true\n        }\n    }\n\n'
-          t = t.replace(anchor, insert + anchor, 1)
-          p.write_text(t)
-          print('patched packaging useLegacyPackaging')
+          c = pathlib.Path('CMakeLists.txt')
+          t = c.read_text()
+          old = 'if (ANDROID OR IOS)\n    set(BUILD_SHARED_LIBS OFF)\nendif()'
+          assert old in t, 'root CMakeLists anchor missing'
+          t = t.replace(old, 'if (IOS)\n    set(BUILD_SHARED_LIBS OFF)\nendif()', 1)
+          c.write_text(t)
+          g = pathlib.Path('UI/Android/build.gradle.kts')
+          gt = g.read_text()
+          assert 'BUILD_SHARED_LIBS' not in gt
+          old2 = '                    "-DVCPKG_TARGET_ANDROID=ON"'
+          assert old2 in gt
+          gt = gt.replace(old2, old2 + ',\n                    "-DBUILD_SHARED_LIBS=ON"', 1)
+          g.write_text(gt)
+          print('patched BUILD_SHARED_LIBS=ON for Android')
           PYEOF
 
       - name: Build arm64 release APK
@@ -128,6 +133,26 @@ jobs:
           ls -lh ladybird-android.apk
           echo "=== apk contents (uncompressed, method, compressed, name) ==="
           unzip -v ladybird-android.apk | awk 'NR>3 && $1 ~ /^[0-9]+$/ {printf "%12s %-8s %12s %s\n", $1, $3, $2, $8}' | sort -rn | head -14
+
+      - name: Verify native library dependencies
+        working-directory: ${{ github.workspace }}/UI/Android
+        run: |
+          BIN="${ANDROID_SDK_ROOT}/ndk/29.0.13599879/toolchains/llvm/prebuilt/darwin-x86_64/bin"
+          rm -rf /tmp/apkcheck && mkdir -p /tmp/apkcheck && cd /tmp/apkcheck
+          unzip -q "${GITHUB_WORKSPACE}/UI/Android/ladybird-android.apk" 'lib/arm64-v8a/*'
+          ls -l lib/arm64-v8a | head -40
+          echo "=== dependency check ==="
+          missing=0
+          for f in lib/arm64-v8a/*.so; do
+            for need in $("$BIN/llvm-readelf" -d "$f" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p'); do
+              case "$need" in
+                libc.so|libm.so|libdl.so|liblog.so|libandroid.so|libjnigraphics.so|libz.so|libstdc++.so) ;;
+                *) if [ ! -f "lib/arm64-v8a/$need" ]; then echo "MISSING $need (needed by $f)"; missing=1; fi ;;
+              esac
+            done
+          done
+          echo "missing=$missing"
+          test "$missing" = "0"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
