@@ -86,6 +86,8 @@ jobs:
           akold = 'if (BUILD_SHARED_LIBS AND NOT CMAKE_SKIP_INSTALL_RULES'
           assert akold in at, 'AK install rule anchor missing'
           at = at.replace(akold, 'if (BUILD_SHARED_LIBS AND NOT ANDROID AND NOT CMAKE_SKIP_INSTALL_RULES', 1)
+          if 'target_link_libraries(AK PRIVATE log)' not in at:
+              at = at.rstrip() + '\n\nif (ANDROID)\n    target_link_libraries(AK PRIVATE log)\nendif()\n'
           ak.write_text(at)
           c = pathlib.Path('CMakeLists.txt')
           t = c.read_text()
