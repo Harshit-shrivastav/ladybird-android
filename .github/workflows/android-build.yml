@@ -89,6 +89,12 @@ jobs:
           if 'target_link_libraries(AK PRIVATE log)' not in at:
               at = at.rstrip() + '\n\nif (ANDROID)\n    target_link_libraries(AK PRIVATE log)\nendif()\n'
           ak.write_text(at)
+          cc = pathlib.Path('Meta/CMake/common_compile_options.cmake')
+          ct = cc.read_text()
+          ccold = 'if (UNIX AND NOT APPLE AND NOT ENABLE_FUZZERS)'
+          assert ccold in ct, 'compile options anchor missing'
+          ct = ct.replace(ccold, 'if (UNIX AND NOT APPLE AND NOT ENABLE_FUZZERS AND NOT ANDROID)', 1)
+          cc.write_text(ct)
           c = pathlib.Path('CMakeLists.txt')
           t = c.read_text()
           old = 'if (ANDROID OR IOS)\n    set(BUILD_SHARED_LIBS OFF)\nendif()'
